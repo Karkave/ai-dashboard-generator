@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Dashboard</title>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          boxShadow: {
+            glow: '0 20px 45px rgba(15, 23, 42, 0.18)',
+          },
+        },
+      },
+    }
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.plot.ly/plotly-2.26.0.min.js"></script>
+  <style>
+    .dashboard-transition { transition: all .25s ease; }
+    .hover-card:hover { transform: translateY(-6px); }
+    .text-gradient { background: linear-gradient(90deg, #38bdf8, #a855f7); -webkit-background-clip: text; color: transparent; }
+    .custom-scrollbar::-webkit-scrollbar { height: 8px; width: 8px; }
+    .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(148,163,184,.5); border-radius: 9999px; }
+    #loading-overlay { background: rgba(15,23,42,.95); }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-300">
+  <div class="min-h-screen flex flex-col lg:flex-row">
+    <aside class="w-full lg:w-80 bg-slate-900 text-slate-100 p-6">
+      <div class="mb-10">
+        <h1 class="text-3xl font-bold tracking-tight">AI Dashboard</h1>
+        <p class="mt-3 text-slate-400">Power BI-style filters, AI insights, and responsive charts.</p>
+      </div>
+
+      <nav class="space-y-3">
+        <a href="#upload" class="block rounded-xl bg-slate-800 px-4 py-3 hover:bg-slate-700">Upload file</a>
+        <a href="#filters" class="block rounded-xl bg-slate-800 px-4 py-3 hover:bg-slate-700">Filters</a>
+        <a href="#insights" class="block rounded-xl bg-slate-800 px-4 py-3 hover:bg-slate-700">Insights</a>
+        <a href="#ask" class="block rounded-xl bg-slate-800 px-4 py-3 hover:bg-slate-700">Ask your data</a>
+      </nav>
+
+      <div class="mt-6 flex items-center justify-between gap-3 rounded-3xl bg-slate-800 p-4 shadow-xl shadow-slate-900/10">
+        <div>
+          <p class="text-sm uppercase tracking-[0.24em] text-slate-400">Theme</p>
+          <p class="mt-1 text-sm text-slate-200">Switch between light and dark mode.</p>
+        </div>
+        <button id="theme-toggle" type="button" class="rounded-2xl bg-slate-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-slate-600">
+          Toggle theme
+        </button>
+      </div>
+
+      <section id="filters" class="mt-6 rounded-3xl bg-slate-800 p-5 shadow-xl shadow-slate-900/10">
+        <div class="mb-4">
+          <h2 class="text-lg font-semibold text-white">Filters</h2>
+          <p class="mt-2 text-slate-400 text-sm leading-6">Choose categories to filter the dataset and refresh charts.</p>
+        </div>
+
+        <form id="filter-form" method="POST" class="space-y-4" onsubmit="return setLoading('filter-button')">
+          <input type="hidden" name="action" value="filter" />
+
+          {% if categorical_columns %}
+            {% for col in categorical_columns %}
+              <label class="block text-sm text-slate-300">
+                <span class="mb-2 block font-medium text-slate-200">{{ col }}</span>
+                <select
+                  name="{{ col }}"
+                  class="mt-1 w-full rounded-2xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100 outline-none focus:border-slate-500"
+                >
+                  {% for value in categorical_options[col] %}
+                    <option value="{{ value }}" {% if selected_filters[col] == value %}selected{% endif %}>{{ value }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+            {% endfor %}
+          {% else %}
+            <div class="rounded-3xl border border-slate-700 bg-slate-950 px-4 py-6 text-sm text-slate-400">
+              Upload a dataset with categorical columns to see Power BI-style filters.
+            </div>
+          {% endif %}
+
+          <button id="filter-button" type="submit" class="w-full rounded-2xl bg-sky-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-sky-400" data-loading-text="Applying filters…">
+            Apply filters
+          </button>
+        </form>
+
+        <div class="mt-5 rounded-3xl border border-slate-700 bg-slate-950 p-4 text-sm text-slate-300">
+          <p class="font-semibold text-slate-100">Active filters</p>
+          <div class="mt-3 flex flex-wrap gap-2">
+            {% set active_filters = false %}
+            {% for col, value in selected_filters.items() %}
+              {% if value and value != 'All' %}
+                {% set active_filters = true %}
+                <span class="rounded-full bg-slate-700 px-3 py-1 text-xs font-medium text-slate-100">{{ col }}: {{ value }}</span>
+              {% endif %}
+            {% endfor %}
+            {% if not active_filters %}
+              <span class="text-slate-400">No filters applied.</span>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+
+      <div class="mt-8 rounded-3xl bg-slate-800 p-5 shadow-xl shadow-slate-900/10">
+        <h2 class="text-lg font-semibold text-white">Quick tips</h2>
+        <p class="mt-3 text-slate-400 text-sm leading-6">Filters update KPIs, charts, and insights automatically. Ask a data question after upload.</p>
+      </div>
+    </aside>
+
+    <main class="flex-1 p-6 lg:px-10">
+      <section id="upload" class="space-y-6">
+        <div class="rounded-3xl bg-white/90 dark:bg-slate-900/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <p class="uppercase text-sm tracking-[0.24em] text-slate-500">Data upload</p>
+              <h2 class="mt-3 text-2xl font-bold">Upload CSV or Excel</h2>
+              <p class="mt-2 text-slate-500">Choose a file to preview rows, filter results, view KPIs, and unlock AI insights.</p>
+            </div>
+          </div>
+
+          {% if error %}
+            <div class="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-4 text-red-700">
+              {{ error }}
+            </div>
+          {% endif %}
+
+          <form class="mt-6 grid gap-4 sm:grid-cols-[1fr_auto] items-end" method="POST" enctype="multipart/form-data" onsubmit="return setLoading('upload-button')">
+            <input type="hidden" name="action" value="upload" />
+            <label class="block w-full">
+              <span class="text-sm font-medium text-slate-600">Select file</span>
+              <input
+                type="file"
+                name="data_file"
+                accept=".csv,.xls,.xlsx"
+                class="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none transition hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600"
+              />
+            </label>
+            <button id="upload-button" type="submit" class="inline-flex items-center justify-center rounded-2xl bg-slate-900 px-5 py-3 text-white transition hover:bg-slate-700" data-loading-text="Uploading…">
+              Upload
+            </button>
+          </form>
+        </div>
+
+        <section id="ask" class="grid gap-6 lg:grid-cols-[2fr_1fr]">
+          <div class="rounded-3xl bg-white/90 dark:bg-slate-900/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover-card dashboard-transition">
+            <h2 class="text-2xl font-bold">Ask your data</h2>
+            <p class="mt-2 text-slate-500 dark:text-slate-400">Type a question and let the AI answer from the current filtered dataset.</p>
+
+            <form id="ask-form" method="POST" class="mt-6 space-y-4" onsubmit="syncFiltersToHiddenForm('ask-form'); return setLoading('ask-button')">
+              <input type="hidden" name="action" value="ask" />
+              <div id="ask-filter-inputs"></div>
+
+              <label class="block text-sm text-slate-700">
+                <span class="font-medium">Your question</span>
+                <textarea
+                  name="user_question"
+                  rows="4"
+                  class="mt-2 w-full rounded-3xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 outline-none focus:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-500"
+                  placeholder="What is the top product by revenue?"
+                >{{ user_question }}</textarea>
+              </label>
+              <button id="ask-button" type="submit" class="inline-flex items-center justify-center rounded-2xl bg-slate-900 px-5 py-3 text-white transition hover:bg-slate-700" data-loading-text="Thinking…">
+                Ask AI
+              </button>
+            </form>
+          </div>
+
+          <div class="space-y-6">
+            <div class="rounded-3xl bg-slate-950 p-6 text-slate-100 shadow-lg shadow-slate-200/10 hover-card dashboard-transition">
+              <h3 class="text-lg font-semibold text-white">AI response</h3>
+              <div class="mt-4 min-h-[170px] rounded-3xl border border-slate-800 bg-slate-900 p-5 text-sm leading-6">
+                {% if ai_response %}
+                  <p>{{ ai_response }}</p>
+                {% else %}
+                  <p class="text-slate-400">Ask a question after uploading a dataset to see answers here.</p>
+                {% endif %}
+              </div>
+            </div>
+
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-900/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover-card dashboard-transition">
+              <h3 class="text-lg font-semibold">Export PDF report</h3>
+              <p class="mt-2 text-slate-500 dark:text-slate-400">Download KPI results, chart insights, and AI findings in a polished PDF.</p>
+              <form id="export-form" method="POST" class="mt-6" onsubmit="syncFiltersToHiddenForm('export-form'); return setLoading('export-button')">
+                <input type="hidden" name="action" value="export" />
+                <div id="export-filter-inputs"></div>
+                <button id="export-button" type="submit" class="inline-flex w-full items-center justify-center rounded-2xl bg-sky-500 px-5 py-3 text-white transition hover:bg-sky-400" data-loading-text="Exporting…">
+                  Export PDF
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <div id="kpis" class="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
+          <div class="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-700 p-6 text-white shadow-xl shadow-slate-400/10 hover-card dashboard-transition">
+            <p class="text-sm uppercase tracking-[0.24em] text-slate-300">Total rows</p>
+            <p class="mt-4 text-4xl font-bold">{{ kpis.total_rows if kpis.total_rows is not none else '-' }}</p>
+          </div>
+          <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800 hover-card dashboard-transition">
+            <p class="text-sm uppercase tracking-[0.24em] text-slate-500 dark:text-slate-400">Total columns</p>
+            <p class="mt-4 text-4xl font-bold text-slate-900 dark:text-slate-100">{{ kpis.total_columns if kpis.total_columns is not none else '-' }}</p>
+          </div>
+          <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800 hover-card dashboard-transition">
+            <p class="text-sm uppercase tracking-[0.24em] text-slate-500 dark:text-slate-400">Average numeric</p>
+            <p class="mt-4 text-4xl font-bold text-slate-900 dark:text-slate-100">{{ kpis.average_numeric if kpis.average_numeric is not none else 'N/A' }}</p>
+          </div>
+          <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800 hover-card dashboard-transition">
+            <p class="text-sm uppercase tracking-[0.24em] text-slate-500 dark:text-slate-400">Maximum value</p>
+            <p class="mt-4 text-4xl font-bold text-slate-900 dark:text-slate-100">{{ kpis.max_value if kpis.max_value is not none else 'N/A' }}</p>
+          </div>
+        </div>
+
+        <div class="grid gap-6 lg:grid-cols-2">
+          <div class="rounded-3xl bg-slate-900 p-6 text-slate-100 shadow-xl shadow-slate-900/20 hover-card dashboard-transition">
+            <p class="text-sm uppercase tracking-[0.24em] text-slate-400">Trend prediction</p>
+            <p class="mt-4 text-xl font-semibold">{{ trend_text if trend_text else 'Upload a date-enabled dataset to see forecasted values.' }}</p>
+          </div>
+          <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800 hover-card dashboard-transition">
+            <p class="text-sm uppercase tracking-[0.24em] text-slate-500 dark:text-slate-400">Chart summary</p>
+            <div class="mt-4 space-y-3 text-slate-600 dark:text-slate-300">
+              {% if chart_summary %}
+                {% for item in chart_summary %}
+                  <p>• {{ item }}</p>
+                {% endfor %}
+              {% else %}
+                <p>No chart summary available yet.</p>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+
+        <section id="insights" class="space-y-6">
+          <div class="grid gap-6 xl:grid-cols-2">
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Trends</h3>
+              <div class="mt-4 space-y-3 text-slate-600 dark:text-slate-300">
+                {% for item in insights.trends %}
+                  <p>• {{ item }}</p>
+                {% endfor %}
+              </div>
+            </div>
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Anomalies</h3>
+              <div class="mt-4 space-y-3 text-slate-600 dark:text-slate-300">
+                {% for item in insights.anomalies %}
+                  <p>• {{ item }}</p>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+
+          <div class="grid gap-6 xl:grid-cols-2">
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Top performers</h3>
+              <div class="mt-4 space-y-3 text-slate-600 dark:text-slate-300">
+                {% for item in insights.top_performers %}
+                  <p>• {{ item }}</p>
+                {% endfor %}
+              </div>
+            </div>
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Summary observations</h3>
+              <div class="mt-4 space-y-3 text-slate-600 dark:text-slate-300">
+                {% for item in insights.summary %}
+                  <p>• {{ item }}</p>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div id="preview" class="rounded-3xl bg-white/90 dark:bg-slate-900/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <h2 class="text-2xl font-bold">Data preview</h2>
+              <p class="mt-2 text-slate-500">Showing the first 5 rows of your uploaded dataset.</p>
+            </div>
+          </div>
+
+          {% if preview_rows %}
+            <div class="mt-6 overflow-x-auto rounded-3xl border border-slate-200 bg-slate-50 dark:bg-slate-950 dark:border-slate-800">
+              <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-900 text-white">
+                  <tr>
+                    {% for column in preview_columns %}
+                      <th class="whitespace-nowrap px-4 py-3 text-left font-semibold">{{ column }}</th>
+                    {% endfor %}
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-200 bg-white dark:bg-slate-950">
+                  {% for row in preview_rows %}
+                    <tr>
+                      {% for column in preview_columns %}
+                        <td class="whitespace-nowrap px-4 py-3 text-slate-700">{{ row[column] }}</td>
+                      {% endfor %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <div class="mt-6 rounded-3xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
+              Upload a CSV or Excel file to preview its first 5 rows here.
+            </div>
+          {% endif %}
+        </div>
+
+        <section id="charts" class="space-y-6">
+          <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+            <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Manual chart selection</h3>
+            <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">Pick X and Y columns and choose a chart type to generate a custom Plotly chart.</p>
+
+            <form id="manual-chart-form" method="POST" class="mt-6 grid gap-4 lg:grid-cols-[1.5fr_1fr_1fr_auto] items-end" onsubmit="syncFiltersToHiddenForm('manual-chart-form'); return setLoading('generate-chart-button')">
+              <input type="hidden" name="action" value="generate_chart" />
+              <div>
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">X-axis</label>
+                <select name="x_axis" class="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                  {% if x_axis_options %}
+                    {% for option in x_axis_options %}
+                      <option value="{{ option }}" {% if selected_x_axis == option %}selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                  {% else %}
+                    <option value="" disabled selected>No categorical/date columns available</option>
+                  {% endif %}
+                </select>
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">Y-axis</label>
+                <select name="y_axis" class="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                  {% if y_axis_options %}
+                    {% for option in y_axis_options %}
+                      <option value="{{ option }}" {% if selected_y_axis == option %}selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                  {% else %}
+                    <option value="" disabled selected>No numeric columns available</option>
+                  {% endif %}
+                </select>
+              </div>
+              <div>
+                <label class="block text-sm font-medium text-slate-700 dark:text-slate-300">Chart type</label>
+                <select name="chart_type" class="mt-2 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition hover:border-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                  {% for option in chart_type_options %}
+                    <option value="{{ option }}" {% if selected_chart_type == option %}selected{% endif %}>{{ option }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div>
+                <button id="generate-chart-button" type="submit" class="inline-flex w-full items-center justify-center rounded-2xl bg-sky-500 px-5 py-3 text-white transition hover:bg-sky-400" data-loading-text="Generating…">
+                  Generate Chart
+                </button>
+              </div>
+              <div id="manual-filter-inputs"></div>
+            </form>
+          </div>
+
+          <div class="grid gap-6 xl:grid-cols-2">
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <div class="mb-4 flex items-center justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Bar chart</h3>
+                  <p class="text-sm text-slate-500 dark:text-slate-400">Top categories or numeric frequency.</p>
+                </div>
+              </div>
+              <div id="bar-chart" class="h-[320px]"></div>
+            </div>
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <div class="mb-4 flex items-center justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Pie chart</h3>
+                  <p class="text-sm text-slate-500 dark:text-slate-400">Category share or numeric distribution.</p>
+                </div>
+              </div>
+              <div id="pie-chart" class="h-[320px]"></div>
+            </div>
+          </div>
+
+          <div class="grid gap-6 xl:grid-cols-2">
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <div class="mb-4 flex items-center justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Histogram</h3>
+                  <p class="text-sm text-slate-500 dark:text-slate-400">Numeric value distribution.</p>
+                </div>
+              </div>
+              <div id="histogram-chart" class="h-[320px]"></div>
+            </div>
+            <div class="rounded-3xl bg-white/90 dark:bg-slate-950/90 p-6 shadow-lg shadow-slate-200/50 dark:shadow-none border border-slate-200/60 dark:border-slate-800">
+              <div class="mb-4 flex items-center justify-between">
+                <div>
+                  <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">Line chart</h3>
+                  <p class="text-sm text-slate-500 dark:text-slate-400">Temporal trend if a date column exists.</p>
+                </div>
+              </div>
+              <div id="line-chart" class="h-[320px]"></div>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    function showLoadingOverlay() {
+      const overlay = document.getElementById('loading-overlay');
+      if (overlay) {
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function setLoading(buttonId) {
+      const button = document.getElementById(buttonId);
+      if (!button) {
+        return true;
+      }
+      button.disabled = true;
+      button.classList.add('opacity-60', 'cursor-not-allowed');
+      const loadingText = button.dataset.loadingText;
+      if (loadingText) {
+        button.textContent = loadingText;
+      }
+      showLoadingOverlay();
+      return true;
+    }
+
+    function syncFiltersToHiddenForm(formId) {
+      const container = document.getElementById(formId === 'ask-form' ? 'ask-filter-inputs' : 'export-filter-inputs');
+      if (!container) {
+        return;
+      }
+      container.innerHTML = '';
+      document.querySelectorAll('#filter-form select[name]').forEach(select => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = select.name;
+        input.value = select.value;
+        container.appendChild(input);
+      });
+    }
+
+    function setTheme(theme) {
+      const root = document.documentElement;
+      if (theme === 'dark') {
+        root.classList.add('dark');
+      } else {
+        root.classList.remove('dark');
+      }
+      localStorage.setItem('dashboardTheme', theme);
+      const button = document.getElementById('theme-toggle');
+      if (button) {
+        button.textContent = theme === 'dark' ? 'Switch to Light' : 'Switch to Dark';
+      }
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.contains('dark');
+      setTheme(isDark ? 'light' : 'dark');
+    }
+
+    function initTheme() {
+      const stored = localStorage.getItem('dashboardTheme');
+      setTheme(stored === 'dark' ? 'dark' : 'light');
+      const themeButton = document.getElementById('theme-toggle');
+      if (themeButton) {
+        themeButton.addEventListener('click', toggleTheme);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', initTheme);
+
+    const barChart = {{ bar_chart | default('null', true) | safe }};
+    const pieChart = {{ pie_chart | default('null', true) | safe }};
+    const histogramChart = {{ histogram_chart | default('null', true) | safe }};
+    const lineChart = {{ line_chart | default('null', true) | safe }};
+
+    if (barChart) {
+      Plotly.newPlot('bar-chart', barChart.data, barChart.layout || {}, {responsive: true});
+    }
+    if (pieChart) {
+      Plotly.newPlot('pie-chart', pieChart.data, pieChart.layout || {}, {responsive: true});
+    }
+    if (histogramChart) {
+      Plotly.newPlot('histogram-chart', histogramChart.data, histogramChart.layout || {}, {responsive: true});
+    }
+    if (lineChart) {
+      Plotly.newPlot('line-chart', lineChart.data, lineChart.layout || {}, {responsive: true});
+    }
+  </script>
+
+  <div id="loading-overlay" class="fixed inset-0 z-50 hidden items-center justify-center">
+    <div class="rounded-3xl border border-white/10 bg-slate-950/95 p-8 text-center text-white shadow-2xl shadow-slate-900/40">
+      <div class="flex items-center justify-center gap-3 text-lg font-semibold">
+        <span class="inline-block h-3 w-3 animate-pulse rounded-full bg-sky-400"></span>
+        Loading dashboard…
+      </div>
+      <p class="mt-3 text-sm text-slate-400">This may take a few seconds for AI insights or exports.</p>
+    </div>
+  </div>
+</body>
+</html>
